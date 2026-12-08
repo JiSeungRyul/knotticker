@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from single_instance import installed_data_file, stop_running_app
+
 
 def bundled(name):
     base = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
@@ -27,8 +29,8 @@ def main():
     install_dir = Path(os.environ["LOCALAPPDATA"]) / "Knotticker"
     target = install_dir / "knotticker.exe"
 
-    subprocess.run(["taskkill", "/IM", "knotticker.exe", "/F"],
-                   capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    # 실행 중이면 메모를 저장하고 끝나게 한 뒤 덮어쓴다 (안 끝나면 강제 종료)
+    stop_running_app(installed_data_file())
 
     install_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(bundled("knotticker.exe"), target)

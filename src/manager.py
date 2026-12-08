@@ -91,6 +91,9 @@ class ManagerWindow:
             except queue.Empty:
                 break
             self.handle_command(command)
+        if self.instance and self.instance.quit_requested():
+            self.quit_app()
+            return
         if self.instance and self.instance.show_requested():
             self.show_list()
         self.root.after(150, self.process_commands)

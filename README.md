@@ -75,12 +75,14 @@ python src/main.py
 ## 빌드
 
 ```bash
-pyinstaller --onefile --windowed --name knotticker --icon src/assets/icon.ico --add-data "src/assets/icon.ico;assets" --hidden-import pystray._win32 src/main.py
-pyinstaller --onefile --windowed --name KnottickerSetup --add-data "dist/knotticker.exe;." installer/setup.py
+python build.py
 ```
 
-첫 번째 명령으로 앱(`dist/knotticker.exe`)을 만들고, 두 번째 명령으로 그 exe를 담은 설치 파일(`dist/KnottickerSetup.exe`)을 만듭니다. 순서를 지켜야 합니다.
+앱(`dist/knotticker.exe`)과 그 exe를 담은 설치 파일(`dist/KnottickerSetup.exe`)을 차례로 만듭니다.
+`dist/knotticker.exe`가 실행 중이면 메모를 저장하고 종료시킨 뒤 빌드하고, 끝나면 다시 실행합니다.
 빌드 중에 생기는 `*.spec` 파일은 매번 다시 만들어지므로 git에서 제외합니다.
+
+설치 프로그램도 실행 중인 Knotticker에 종료 신호를 보내 메모를 저장하고 끝나게 한 뒤 설치합니다. 5초 안에 끝나지 않으면(이 기능이 없는 예전 버전 등) 강제 종료합니다.
 
 ## 프로젝트 구조
 
@@ -92,9 +94,10 @@ src/
   storage.py    메모/그룹 JSON 저장과 불러오기, 백업
   tray.py       트레이 아이콘
   ui.py         다크 테마 팝업 메뉴, 입력/확인 창, 아이콘 버튼
-  single_instance.py  중복 실행 방지
+  single_instance.py  중복 실행 방지, 실행 중인 앱에 표시/종료 신호
   config.py     색상, 글꼴, 아이콘 경로
   assets/       아이콘
 installer/
   setup.py      설치 프로그램 (KnottickerSetup.exe)
+build.py        빌드 스크립트
 ```

@@ -41,8 +41,9 @@ def format_date(value):
 
 
 class ManagerWindow:
-    def __init__(self, root):
+    def __init__(self, root, instance=None):
         self.root = root
+        self.instance = instance
         self.root.title("Knotticker")
         self.root.geometry(f"{WIDTH}x{HEIGHT}+80+80")
         self.root.overrideredirect(True)
@@ -85,6 +86,8 @@ class ManagerWindow:
             except queue.Empty:
                 break
             self.handle_command(command)
+        if self.instance and self.instance.show_requested():
+            self.show_list()
         self.root.after(150, self.process_commands)
 
     def handle_command(self, command):

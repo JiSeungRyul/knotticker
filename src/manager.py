@@ -156,6 +156,8 @@ class ManagerWindow:
         self.win_id = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", lambda e: self.update_scroll_region())
         self.canvas.bind("<Configure>", self.on_canvas_resize)
+        for widget in (self.canvas, self.inner):
+            widget.bind("<Button-3>", self.blank_menu)
         self.root.bind_all("<MouseWheel>", self.on_wheel)
 
     def update_scroll_region(self):
@@ -344,6 +346,21 @@ class ManagerWindow:
         if not group or self.search_query():
             return
         group['collapsed'] = not group.get('collapsed', False)
+        save_groups(self.groups)
+        self.refresh_list()
+
+    def blank_menu(self, event):
+        items = [("item", "새 메모", self.create_new_sticker),
+                 ("item", "새 그룹", self.prompt_new_group)]
+        if self.groups:
+            items += [("sep",),
+                      ("item", "모든 그룹 펼치기", lambda: self.set_all_collapsed(False)),
+                      ("item", "모든 그룹 접기", lambda: self.set_all_collapsed(True))]
+        PopupMenu(self.root, items, event.x_root, event.y_root)
+
+    def set_all_collapsed(self, collapsed):
+        for group in self.groups:
+            group['collapsed'] = collapsed
         save_groups(self.groups)
         self.refresh_list()
 

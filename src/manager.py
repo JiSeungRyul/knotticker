@@ -2,12 +2,15 @@ import ctypes
 import queue
 import tkinter as tk
 from datetime import datetime
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
-from storage import load_stickers, save_stickers, create_sticker, delete_sticker
+from storage import (load_stickers, save_stickers, create_sticker, delete_sticker,
+                     load_groups, save_groups, create_group)
 from sticker import StickerWindow
 from tray import Tray
 from config import ICON_PATH
+from ui import (BG, CARD, CARD_SELECTED, FG, MUTED, PopupMenu, ask_text, ask_confirm,
+                show_notice, folder_plus_button)
 
 user32 = ctypes.windll.user32
 GWL_EXSTYLE = -20
@@ -17,11 +20,6 @@ WM_SETICON = 0x0080
 LR_LOADFROMFILE = 0x00000010
 IMAGE_ICON = 1
 
-BG = "#202020"
-CARD = "#2b2b2b"
-CARD_SELECTED = "#3a3a3a"
-FG = "#f0f0f0"
-MUTED = "#8a8a8a"
 PLACEHOLDER = "검색..."
 WIDTH, HEIGHT = 340, 600
 
@@ -51,6 +49,7 @@ class ManagerWindow:
         self.root.configure(bg=BG)
 
         self.stickers = load_stickers()
+        self.groups = load_groups()
         self.open_windows = {}
         self.quitting = False
         self.commands = queue.Queue()
@@ -123,7 +122,8 @@ class ManagerWindow:
 
         tk.Button(header, text="+", command=self.create_new_sticker, bg=BG, fg=FG,
                   activebackground=BG, activeforeground=FG, relief=tk.FLAT, bd=0,
-                  font=("Segoe UI", 14), cursor="hand2").pack(side=tk.LEFT, padx=12)
+                  font=("Segoe UI", 14), cursor="hand2").pack(side=tk.LEFT, padx=(12, 4))
+        folder_plus_button(header, self.prompt_new_group).pack(side=tk.LEFT)
         tk.Button(header, text="✕", command=self.on_closing, bg=BG, fg=FG,
                   activebackground=BG, activeforeground=FG, relief=tk.FLAT, bd=0,
                   font=("Segoe UI", 11), cursor="hand2").pack(side=tk.RIGHT, padx=10)
@@ -198,11 +198,44 @@ class ManagerWindow:
         items = [s for s in self.stickers
                  if query in s.get('title', '').lower() or query in s.get('text', '').lower()]
         items.sort(key=lambda s: s.get('updated_at', ''), reverse=True)
-        for sticker in items:
+
+        group_ids = {g['id'] for g in self.groups}
+        for group in self.groups:
+            members = [s for s in items if s.get('group_id') == group['id']]
+            if query and not members:
+                continue
+            collapsed = group.get('collapsed', False) and not query
+            self.build_group_header(group, len(members), collapsed)
+            if not collapsed:
+                for sticker in members:
+                    self.build_card(sticker)
+
+        ungrouped = [s for s in items if s.get('group_id') not in group_ids]
+        if self.groups and ungrouped:
+            self.build_group_header(None, len(ungrouped), False)
+        for sticker in ungrouped:
             self.build_card(sticker)
         if self.selected_id not in self.cards:
             self.selected_id = None
         self.paint_cards()
+
+    def build_group_header(self, group, count, collapsed):
+        row = tk.Frame(self.inner, bg=BG)
+        row.pack(fill=tk.X, padx=14, pady=(4, 6))
+        if group is None:
+            text = "그룹 없음"
+        else:
+            text = f"{'▶' if collapsed else '▼'}  {group['name']}"
+            row.configure(cursor="hand2")
+        name = tk.Label(row, text=text, bg=BG, fg=FG, font=("Segoe UI", 10, "bold"), anchor="w")
+        name.pack(side=tk.LEFT)
+        counter = tk.Label(row, text=str(count), bg=BG, fg=MUTED, font=("Segoe UI", 9))
+        counter.pack(side=tk.LEFT, padx=6)
+        if group is not None:
+            gid = group['id']
+            for widget in (row, name, counter):
+                widget.bind("<Button-1>", lambda e, i=gid: self.toggle_group(i))
+                widget.bind("<Button-3>", lambda e, i=gid: self.group_menu(e, i))
 
     def build_card(self, sticker):
         sid = sticker['id']
@@ -248,13 +281,105 @@ class ManagerWindow:
 
     def card_menu(self, event, sid):
         self.select(sid)
-        menu = tk.Menu(self.root, tearoff=0)
-        menu.add_command(label="열기", command=lambda: self.open_by_id(sid))
-        menu.add_command(label="삭제", command=self.delete_selected)
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+        items = [("item", "열기", lambda: self.open_by_id(sid)), ("sep",)]
+        items += self.move_items(sid)
+        items += [("sep",), ("item", "삭제", self.delete_selected, {"danger": True})]
+        PopupMenu(self.root, items, event.x_root, event.y_root)
+
+    def move_items(self, sid):
+        sticker = self.find(sid)
+        current = sticker.get('group_id') if sticker else None
+        group_ids = {g['id'] for g in self.groups}
+        items = [("label", "그룹으로 이동")]
+        for group in self.groups:
+            items.append(("item", group['name'], lambda g=group['id']: self.move_to_group(sid, g),
+                          {"checked": group['id'] == current}))
+        items.append(("item", "그룹 없음", lambda: self.move_to_group(sid, None),
+                      {"checked": current not in group_ids}))
+        items.append(("item", "새 그룹 만들어 이동", lambda: self.move_to_new_group(sid)))
+        return items
+
+    def find_group(self, gid):
+        return next((g for g in self.groups if g['id'] == gid), None)
+
+    def ask_group_name(self, title, initial=""):
+        name = ask_text(self.root, title, "그룹 이름을 입력하세요.", initial)
+        if name is None:
+            return None
+        name = name.strip()
+        if not name:
+            return None
+        if any(g['name'] == name and g['name'] != initial for g in self.groups):
+            show_notice(self.root, title, f"'{name}' 그룹이 이미 있습니다.")
+            return None
+        return name
+
+    def add_group(self, name):
+        group = create_group(name)
+        self.groups.append(group)
+        save_groups(self.groups)
+        return group
+
+    def prompt_new_group(self):
+        name = self.ask_group_name("새 그룹")
+        if name:
+            self.add_group(name)
+            self.refresh_list()
+
+    def move_to_group(self, sid, gid):
+        sticker = self.find(sid)
+        if not sticker:
+            return
+        sticker['group_id'] = gid
+        save_stickers(self.stickers)
+        self.refresh_list()
+
+    def move_to_new_group(self, sid):
+        name = self.ask_group_name("새 그룹")
+        if name:
+            self.move_to_group(sid, self.add_group(name)['id'])
+
+    def toggle_group(self, gid):
+        group = self.find_group(gid)
+        if not group or self.search_query():
+            return
+        group['collapsed'] = not group.get('collapsed', False)
+        save_groups(self.groups)
+        self.refresh_list()
+
+    def group_menu(self, event, gid):
+        PopupMenu(self.root, [
+            ("item", "이름 바꾸기", lambda: self.rename_group(gid)),
+            ("sep",),
+            ("item", "그룹 삭제", lambda: self.delete_group(gid), {"danger": True}),
+        ], event.x_root, event.y_root)
+
+    def rename_group(self, gid):
+        group = self.find_group(gid)
+        if not group:
+            return
+        name = self.ask_group_name("이름 바꾸기", group['name'])
+        if name and name != group['name']:
+            group['name'] = name
+            save_groups(self.groups)
+            self.refresh_list()
+
+    def delete_group(self, gid):
+        group = self.find_group(gid)
+        if not group:
+            return
+        members = [s for s in self.stickers if s.get('group_id') == gid]
+        message = f"'{group['name']}' 그룹을 삭제할까요?"
+        if members:
+            message += f"\n안에 있는 메모 {len(members)}개는 삭제되지 않고 '그룹 없음'으로 이동합니다."
+        if not ask_confirm(self.root, "그룹 삭제", message):
+            return
+        for sticker in members:
+            sticker['group_id'] = None
+        save_stickers(self.stickers)
+        self.groups = [g for g in self.groups if g['id'] != gid]
+        save_groups(self.groups)
+        self.refresh_list()
 
     def create_new_sticker(self):
         new_sticker = create_sticker()
@@ -272,8 +397,7 @@ class ManagerWindow:
         if not sticker:
             return
         title = sticker.get('title') or 'Untitled'
-        if not messagebox.askyesno("노트 삭제", f"'{title}' 노트를 삭제할까요?\n삭제하면 되돌릴 수 없습니다.",
-                                   parent=self.root):
+        if not ask_confirm(self.root, "노트 삭제", f"'{title}' 노트를 삭제할까요?\n삭제하면 되돌릴 수 없습니다."):
             return
         if sid in self.open_windows:
             self.open_windows.pop(sid).window.destroy()

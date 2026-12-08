@@ -2,6 +2,7 @@ import ctypes
 import tkinter as tk
 from tkinter import font
 from config import STICKER_COLORS, TEXT_COLORS, FONT_FAMILIES, FONT_SIZES, ICON_PATH
+from ui import PopupMenu
 
 BAR_H = 26
 POLL_MS = 120
@@ -522,19 +523,20 @@ class StickerWindow:
         self.on_update_callback(self.sticker_data)
 
     def show_context_menu(self, event):
-        menu = tk.Menu(self.window, tearoff=0)
-        menu.add_command(label="Cut", command=lambda: self.text_widget.event_generate("<<Cut>>"))
-        menu.add_command(label="Copy", command=lambda: self.text_widget.event_generate("<<Copy>>"))
-        menu.add_command(label="Paste", command=lambda: self.text_widget.event_generate("<<Paste>>"))
-        menu.add_separator()
-        pinned = tk.BooleanVar(value=self.sticker_data.get('always_on_top', False))
-        menu.add_checkbutton(label="Always on top", variable=pinned, command=self.toggle_always_on_top)
-        menu.add_separator()
-        menu.add_command(label="노트 삭제", command=lambda: self.on_delete_callback(self.sticker_data['id']))
-        try:
-            menu.tk_popup(event.x_root, event.y_root)
-        finally:
-            menu.grab_release()
+        PopupMenu(self.window, [
+            ("item", "잘라내기", lambda: self.text_action("<<Cut>>")),
+            ("item", "복사", lambda: self.text_action("<<Copy>>")),
+            ("item", "붙여넣기", lambda: self.text_action("<<Paste>>")),
+            ("sep",),
+            ("item", "항상 위에 표시", self.toggle_always_on_top,
+             {"checked": self.sticker_data.get('always_on_top', False)}),
+            ("sep",),
+            ("item", "노트 삭제", lambda: self.on_delete_callback(self.sticker_data['id']), {"danger": True}),
+        ], event.x_root, event.y_root)
+
+    def text_action(self, sequence):
+        self.text_widget.focus_set()
+        self.text_widget.event_generate(sequence)
 
     def on_closing(self):
         if self.auto_save_id:

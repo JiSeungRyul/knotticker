@@ -9,3 +9,5 @@ build/
 .env
 *.db
 data/stickers.json
+*.spec
+.claude/settings.local.json

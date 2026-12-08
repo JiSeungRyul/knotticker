@@ -9,7 +9,7 @@ from storage import (load_stickers, save_stickers, create_sticker, delete_sticke
 from sticker import StickerWindow
 from tray import Tray
 from config import ICON_PATH
-from ui import (BG, CARD, CARD_SELECTED, FG, MUTED, PopupMenu, ask_text, ask_confirm,
+from ui import (BG, CARD, CARD_SELECTED, FG, MUTED, ACCENT, PopupMenu, ask_text, ask_confirm,
                 show_notice, folder_plus_button)
 
 user32 = ctypes.windll.user32
@@ -22,6 +22,7 @@ IMAGE_ICON = 1
 
 PLACEHOLDER = "검색..."
 WIDTH, HEIGHT = 340, 600
+DRAG_THRESHOLD = 5
 
 
 def native_handle(window):
@@ -58,6 +59,10 @@ class ManagerWindow:
         self.cards = {}
         self.drag_offset = (0, 0)
         self.search_has_placeholder = True
+        self.group_rows = []
+        self.ungrouped_row = None
+        self.group_drag = None
+        self.drop_line = None
 
         self.create_ui()
         self.refresh_list()
@@ -196,9 +201,14 @@ class ManagerWindow:
         return self.search.get().strip().lower()
 
     def refresh_list(self):
+        if self.group_drag and self.group_drag["active"]:
+            return  # 드래그 중에는 다시 그리지 않는다. 놓을 때 다시 그린다
         for child in self.inner.winfo_children():
             child.destroy()
         self.cards = {}
+        self.group_rows = []
+        self.ungrouped_row = None
+        self.drop_line = None
         query = self.search_query()
         items = [s for s in self.stickers
                  if query in s.get('title', '').lower() or query in s.get('text', '').lower()]
@@ -236,11 +246,78 @@ class ManagerWindow:
         name.pack(side=tk.LEFT)
         counter = tk.Label(row, text=str(count), bg=BG, fg=MUTED, font=("Segoe UI", 9))
         counter.pack(side=tk.LEFT, padx=6)
-        if group is not None:
+        if group is None:
+            self.ungrouped_row = row
+        else:
             gid = group['id']
             for widget in (row, name, counter):
-                widget.bind("<Button-1>", lambda e, i=gid: self.toggle_group(i))
+                widget.bind("<ButtonPress-1>", lambda e, i=gid: self.group_press(e, i))
+                widget.bind("<B1-Motion>", self.group_motion)
+                widget.bind("<ButtonRelease-1>", self.group_release)
                 widget.bind("<Button-3>", lambda e, i=gid: self.group_menu(e, i))
+            self.group_rows.append((gid, row, name))
+
+    def group_press(self, event, gid):
+        self.group_drag = {"gid": gid, "y": event.y_root, "active": False, "target": None}
+
+    def group_motion(self, event):
+        drag = self.group_drag
+        if not drag or self.search_query():
+            return
+        if not drag["active"]:
+            if abs(event.y_root - drag["y"]) < DRAG_THRESHOLD:
+                return
+            drag["active"] = True
+            for gid, row, name in self.group_rows:
+                if gid == drag["gid"]:
+                    name.configure(fg=MUTED)
+            self.drop_line = tk.Frame(self.inner, bg=ACCENT, height=2)
+        drag["target"] = self.drop_index(event.y_root)
+        self.drop_line.place(x=14, y=self.drop_y(drag["target"]), relwidth=1, width=-28)
+
+    def group_release(self, event):
+        drag, self.group_drag = self.group_drag, None
+        if not drag:
+            return
+        if not drag["active"]:
+            self.toggle_group(drag["gid"])
+        elif drag["target"] is None:
+            self.refresh_list()
+        else:
+            self.reorder_group(drag["gid"], drag["target"])
+
+    def drop_index(self, y_root):
+        for index, (gid, row, name) in enumerate(self.group_rows):
+            if y_root < row.winfo_rooty() + row.winfo_height() / 2:
+                return index
+        return len(self.group_rows)
+
+    def drop_y(self, index):
+        if index < len(self.group_rows):
+            return max(self.group_rows[index][1].winfo_y() - 3, 0)
+        if self.ungrouped_row:
+            return max(self.ungrouped_row.winfo_y() - 3, 0)
+        return max(self.inner.winfo_reqheight() - 6, 0)
+
+    def group_index(self, gid):
+        return next(i for i, g in enumerate(self.groups) if g['id'] == gid)
+
+    def reorder_group(self, gid, index):
+        old = self.group_index(gid)
+        group = self.groups.pop(old)
+        if index > old:
+            index -= 1
+        self.groups.insert(index, group)
+        save_groups(self.groups)
+        self.refresh_list()
+
+    def move_group(self, gid, delta):
+        old = self.group_index(gid)
+        new = old + delta
+        if 0 <= new < len(self.groups):
+            self.groups[old], self.groups[new] = self.groups[new], self.groups[old]
+            save_groups(self.groups)
+            self.refresh_list()
 
     def build_card(self, sticker):
         sid = sticker['id']
@@ -368,11 +445,17 @@ class ManagerWindow:
         self.refresh_list()
 
     def group_menu(self, event, gid):
-        PopupMenu(self.root, [
-            ("item", "이름 바꾸기", lambda: self.rename_group(gid)),
-            ("sep",),
-            ("item", "그룹 삭제", lambda: self.delete_group(gid), {"danger": True}),
-        ], event.x_root, event.y_root)
+        index = self.group_index(gid)
+        items = [("item", "이름 바꾸기", lambda: self.rename_group(gid))]
+        moves = []
+        if index > 0:
+            moves.append(("item", "위로 이동", lambda: self.move_group(gid, -1)))
+        if index < len(self.groups) - 1:
+            moves.append(("item", "아래로 이동", lambda: self.move_group(gid, 1)))
+        if moves:
+            items += [("sep",)] + moves
+        items += [("sep",), ("item", "그룹 삭제", lambda: self.delete_group(gid), {"danger": True})]
+        PopupMenu(self.root, items, event.x_root, event.y_root)
 
     def rename_group(self, gid):
         group = self.find_group(gid)

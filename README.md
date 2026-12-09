@@ -40,16 +40,18 @@ Windows에서 쓰는 로컬 스티커 메모 앱입니다. 인터넷 없이 동�
 
 ## 설치 (Windows)
 
-`KnottickerSetup.exe`를 실행하면 됩니다. Python은 필요하지 않습니다.
+`KnottickerSetup.exe`를 실행하면 됩니다. Python이나 관리자 권한은 필요하지 않습니다.
 
 설치 프로그램은 다음을 수행합니다.
-- 실행 중인 Knotticker가 있으면 종료합니다.
-- `%LOCALAPPDATA%\Knotticker\knotticker.exe`에 프로그램을 복사합니다.
+- 실행 중인 Knotticker가 있으면 메모를 저장하고 종료시킵니다.
+- `%LOCALAPPDATA%\Knotticker\knotticker.exe`에 프로그램을 설치합니다.
 - 바탕화면 바로가기를 만듭니다.
 - 로그인할 때 자동 실행되도록 시작프로그램 바로가기를 만듭니다.
-- 설치가 끝나면 앱을 실행합니다.
+- 마지막 화면에서 "Knotticker 실행"이 체크되어 있으면 앱을 실행합니다.
 
 업데이트할 때도 새 `KnottickerSetup.exe`를 다시 실행하면 됩니다. 메모 데이터는 그대로 유지됩니다.
+
+제거는 Windows 설정 → 앱 → 설치된 앱에서 **Knotticker**를 제거하면 됩니다. 프로그램과 바로가기만 지우고 메모(`%APPDATA%\Knotticker`)는 남깁니다.
 
 ## 데이터 위치
 
@@ -78,11 +80,16 @@ python src/main.py
 python build.py
 ```
 
-앱(`dist/knotticker.exe`)과 그 exe를 담은 설치 파일(`dist/KnottickerSetup.exe`)을 차례로 만듭니다.
+[Inno Setup 6](https://jrsoftware.org/isinfo.php)이 필요합니다(관리자 권한 없이 설치: `winget install JRSoftware.InnoSetup --scope user`).
+
+PyInstaller로 앱(`dist/knotticker.exe`)을 만들고, Inno Setup으로 그 exe를 담은 설치 파일(`dist/KnottickerSetup.exe`)을 만듭니다.
 `dist/knotticker.exe`가 실행 중이면 메모를 저장하고 종료시킨 뒤 빌드하고, 끝나면 다시 실행합니다.
 빌드 중에 생기는 `*.spec` 파일은 매번 다시 만들어지므로 git에서 제외합니다.
 
-설치 프로그램도 실행 중인 Knotticker에 종료 신호를 보내 메모를 저장하고 끝나게 한 뒤 설치합니다. 5초 안에 끝나지 않으면(이 기능이 없는 예전 버전 등) 강제 종료합니다.
+설치 프로그램과 제거 프로그램도 실행 중인 Knotticker에 종료 신호를 보내 메모를 저장하고 끝나게 합니다. 5초 안에 끝나지 않으면(이 기능이 없는 예전 버전 등) 강제 종료합니다.
+신호 이름은 `src/single_instance.py`의 `names()`와 `installer/knotticker.iss`의 `QuitEventName`이 같은 규칙으로 만들므로, 한쪽을 바꾸면 다른 쪽도 바꿔야 합니다.
+
+설치 파일을 PyInstaller 대신 Inno Setup으로 만드는 이유: PyInstaller 단일 exe는 실행할 때 내용물을 `%TEMP%\_MEI...`에 풀었다가 끝날 때 지웁니다. 설치 파일에는 30MB짜리 앱 exe가 들어 있어서, 백신이 검사하느라 파일을 붙잡고 있는 환경(VDI 등)에서는 지우지 못해 `Failed to remove temporary directory` 경고가 떴습니다.
 
 ## 프로젝트 구조
 
@@ -98,6 +105,6 @@ src/
   config.py     색상, 글꼴, 아이콘 경로
   assets/       아이콘
 installer/
-  setup.py      설치 프로그램 (KnottickerSetup.exe)
+  knotticker.iss  설치 프로그램 (Inno Setup, KnottickerSetup.exe)
 build.py        빌드 스크립트
 ```
